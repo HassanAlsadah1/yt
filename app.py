@@ -54,16 +54,26 @@ def pick(info):
     audio.sort(key=lambda f: f.get("abr") or 0, reverse=True)
     a = audio[0] if audio else None
     opts = []
-    for h in (2160, 1440, 1080, 720, 480, 360):
-        want = "av01" if h > 1080 else "avc1"
-        # المقاطع العمودية (الشورتس) طولها أكبر من عرضها، فالجودة = الضلع الأقصر
-        vids = [f for f in fmts if min(f.get("height") or 0, f.get("width") or 99999) == h and (f.get("vcodec") or "").startswith(want) and f.get("acodec") == "none"]
+    ladder = (2160, 1440, 1080, 720, 480, 360, 240)
+    def lvl(f):
+        # الشورتس عمودية، وبعض المقاطع أبعادها غريبة (854×470): ناخذ الضلع الأقصر ونقرّبه لأقرب جودة معروفة
+        p = min(f.get("height") or 0, f.get("width") or 99999)
+        return min(ladder, key=lambda l: abs(l - p)) if p else 0
+    for h in ladder:
+        cands = [f for f in fmts if f.get("acodec") == "none" and f.get("vcodec") not in (None, "none") and lvl(f) == h]
+        # فوق 1080 = AV1 (آيفونك يدعمه). 1080 وأقل = H.264، ولو ما فيه ناخذ AV1
+        prefs = ("av01",) if h > 1080 else ("avc1", "av01")
+        vids = []
+        for want in prefs:
+            vids = [f for f in cands if (f.get("vcodec") or "").startswith(want)]
+            if vids:
+                break
         if not vids:
             continue
         vids.sort(key=lambda f: (f.get("fps") or 0, f.get("tbr") or 0), reverse=True)
         v = vids[0]
         total = size_of(v, dur) + (size_of(a, dur) if a else 0)
-        opts.append({"q": str(h), "v": v["format_id"], "a": a["format_id"] if a else None, "size": total, "codec": want})
+        opts.append({"q": str(h), "v": v["format_id"], "a": a["format_id"] if a else None, "size": total, "codec": (v.get("vcodec") or "")[:4]})
     if a:
         opts.append({"q": "audio", "v": None, "a": a["format_id"], "size": size_of(a, dur), "codec": "aac"})
     return opts
