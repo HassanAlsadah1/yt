@@ -94,6 +94,13 @@ def home():
     return {"ok": True, "cookies": bool(COOKIES)}
 
 
+@app.get("/fmts")
+def fmts(url: str, key: str = ""):
+    check(key)
+    i = extract(url)
+    return [[f.get("format_id"), f.get("vcodec"), f.get("acodec"), f.get("width"), f.get("height"), f.get("ext")] for f in i.get("formats") or []]
+
+
 @app.get("/info")
 def info(url: str, key: str = ""):
     check(key)
