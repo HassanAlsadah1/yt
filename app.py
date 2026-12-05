@@ -4,7 +4,9 @@
   /dl?url=…&q=1080&key=…   → المقطع يتدفّق للجوال من أول ثانية (صوت+صورة مدموجين بدون تحويل)
 الجودة: 1080p وأقل = H.264 (يشتغل بكل آيفون). فوق 1080p = AV1 (آيفون 15 برو وأحدث) بدون تحويل.
 """
-import os, re, subprocess, tempfile, threading
+import os, re, subprocess, tempfile, threading, shutil, urllib.request, urllib.error
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Query, HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 import yt_dlp
@@ -26,10 +28,10 @@ def check(key):
         raise HTTPException(403, "مفتاح غلط")
 
 
-def extract(url):
+def extract(url, use_cookies=True):
     # deno = محرك JS اللي يحتاجه yt-dlp عشان يفك توقيعات يوتيوب ويطلع كل الجودات
     opts = {"quiet": True, "skip_download": True, "noplaylist": True, "ignore_no_formats_error": True, "format": "bv*+ba/b"}
-    if COOKIES:
+    if COOKIES and use_cookies:
         opts["cookiefile"] = COOKIES
     try:
         with LOCK, yt_dlp.YoutubeDL(opts) as y:
@@ -43,14 +45,67 @@ def extract(url):
 
 def extract_opts(url):
     """يوتيوب أحياناً يرجّع صوت بس في طلب واحد: نعيد المحاولة لين تطلع جودات فيديو"""
+    # لو الكوكيز انتهت نجرّب بدونها (أداة PO Token أحياناً تكفي لحالها)
     last = None
-    for _ in range(3):
-        i = extract(url)
+    for use_cookies in ((True, False, True) if COOKIES else (False, False, False)):
+        i = extract(url, use_cookies)
         o = pick(i)
         last = (i, o)
         if any(x["q"] != "audio" for x in o):
             break
     return last
+
+
+CHUNK = 4 * 1024 * 1024  # يوتيوب يبطّئ الطلب الطويل، فنسحب المقطع قطع صغيرة
+PAR = 4                   # ٤ قطع بنفس الوقت لكل مسار (صوت/صورة)
+
+
+def fetch_range(url, hdr, a, b):
+    for n in range(4):
+        try:
+            req = urllib.request.Request(url, headers={**hdr, "Range": f"bytes={a}-{b}"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 416:
+                return b""
+            if n == 3:
+                raise
+        except Exception:
+            if n == 3:
+                raise
+
+
+def feeder(url, hdr, size, path, stop):
+    """يحمّل المسار قطع بالتوازي ويكتبها بالترتيب في أنبوب يقرأ منه ffmpeg"""
+    try:
+        with open(path, "wb") as out, ThreadPoolExecutor(PAR) as ex:
+            pos, futs = 0, deque()
+
+            def more():
+                nonlocal pos
+                if size and pos >= size:
+                    return
+                end = pos + CHUNK - 1
+                if size:
+                    end = min(end, size - 1)
+                futs.append(ex.submit(fetch_range, url, hdr, pos, end))
+                pos = end + 1
+
+            for _ in range(PAR):
+                more()
+            while futs and not stop.is_set():
+                data = futs.popleft().result()
+                if not data:
+                    break
+                out.write(data)
+                if not size and len(data) < CHUNK:
+                    break
+                more()
+            for f in futs:
+                f.cancel()
+    except Exception:
+        pass
 
 
 def size_of(f, dur):
@@ -160,22 +215,29 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
     fm = {f["format_id"]: f for f in i.get("formats") or []}
     tag = "@" + (acc or (i.get("uploader_id") or i.get("channel") or "youtube")).lstrip("@")
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
-    for fid in (o["v"], o["a"]):
+    tmp = tempfile.mkdtemp()
+    stop = threading.Event()
+    feeds = []
+    for n, fid in enumerate((o["v"], o["a"])):
         if not fid:
             continue
         f = fm[fid]
-        hdr = "".join(f"{k}: {v}\r\n" for k, v in (f.get("http_headers") or {}).items())
-        cmd += ["-headers", hdr, "-reconnect", "1", "-reconnect_streamed", "1", "-i", f["url"]]
+        path = os.path.join(tmp, f"in{n}")
+        os.mkfifo(path)
+        feeds.append((f["url"], dict(f.get("http_headers") or {}), int(f.get("filesize") or 0), path))
+        cmd += ["-i", path]
     if o["v"] and o["a"]:
         cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+    title = i.get("title") or "youtube"
     cmd += ["-c", "copy",
             "-metadata", f"com.apple.quicktime.make={tag}", "-metadata", f"com.apple.quicktime.model={tag}",
-            "-metadata", f"com.apple.quicktime.description={tag}", "-metadata", f"title={i.get('title') or ''}",
+            "-metadata", f"com.apple.quicktime.description={tag}", "-metadata", f"title={title}",
             "-movflags", "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
             "-f", "mp4", "pipe:1"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    title = i.get("title") or "youtube"
     del i, fm
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    for u, h, sz, path in feeds:
+        threading.Thread(target=feeder, args=(u, h, sz, path, stop), daemon=True).start()
 
     def gen():
         try:
@@ -185,7 +247,15 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
                     break
                 yield b
         finally:
+            stop.set()
             p.kill()
+            # لو انقطع التحميل: نفك أي خيط واقف ينتظر الأنبوب
+            for *_, path in feeds:
+                try:
+                    os.close(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+                except OSError:
+                    pass
+            shutil.rmtree(tmp, ignore_errors=True)
 
     ext = "m4a" if o["q"] == "audio" else "mp4"
     safe = re.sub(r"[^\w\- ]+", "", title)[:60].strip() or "youtube"
