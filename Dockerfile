@@ -8,6 +8,6 @@ COPY --from=pot /usr/local/bin/node /usr/local/bin/node
 COPY --from=pot /app /pot
 WORKDIR /app
 COPY app.py .
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
 # نشغّل خادم PO Token بالخلفية (لو فشل يكمل السيرفر عادي)
-CMD ["sh", "-c", "(cd /pot && node build/main.js || echo 'pot server failed') & uvicorn app:app --host 0.0.0.0 --port ${PORT:-10000}"]
+CMD ["sh", "-c", "(cd /pot && node --max-old-space-size=150 build/main.js || echo 'pot server failed') & uvicorn app:app --host 0.0.0.0 --port ${PORT:-10000}"]
