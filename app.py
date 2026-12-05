@@ -4,7 +4,7 @@
   /dl?url=…&q=1080&key=…   → المقطع يتدفّق للجوال من أول ثانية (صوت+صورة مدموجين بدون تحويل)
 الجودة: 1080p وأقل = H.264 (يشتغل بكل آيفون). فوق 1080p = AV1 (آيفون 15 برو وأحدث) بدون تحويل.
 """
-import os, re, subprocess, tempfile, threading, shutil, urllib.request, urllib.error
+import os, re, time, subprocess, tempfile, threading, shutil, urllib.request, urllib.error
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Query, HTTPException
@@ -43,7 +43,22 @@ def extract(url, use_cookies=True):
         raise HTTPException(400, "ما قدرت أفتح المقطع: " + msg[-200:])
 
 
+CACHE = {}  # نتذكر المقطع ١٠ دقايق: /info و /dl لنفس الرابط ما يفتحون يوتيوب مرتين
+
+
 def extract_opts(url):
+    now = time.time()
+    for k in [k for k, v in CACHE.items() if now - v[0] > 600]:
+        CACHE.pop(k, None)
+    if url in CACHE:
+        return CACHE[url][1]
+    r = _extract_opts(url)
+    if r and any(x["q"] != "audio" for x in r[1]):
+        CACHE[url] = (now, r)
+    return r
+
+
+def _extract_opts(url):
     """يوتيوب أحياناً يرجّع صوت بس في طلب واحد: نعيد المحاولة لين تطلع جودات فيديو"""
     # لو الكوكيز انتهت نجرّب بدونها (أداة PO Token أحياناً تكفي لحالها)
     last = None
