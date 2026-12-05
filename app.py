@@ -25,7 +25,8 @@ def check(key):
 
 
 def extract(url):
-    opts = {"quiet": True, "skip_download": True, "noplaylist": True}
+    # deno = محرك JS اللي يحتاجه yt-dlp عشان يفك توقيعات يوتيوب ويطلع كل الجودات
+    opts = {"quiet": True, "skip_download": True, "noplaylist": True, "ignore_no_formats_error": True, "format": "bv*+ba/b"}
     if COOKIES:
         opts["cookiefile"] = COOKIES
     try:
