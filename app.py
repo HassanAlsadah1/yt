@@ -1,0 +1,158 @@
+"""
+سيرفر يوتيوب للاختصار «تحميل».
+  /info?url=…&key=…        → العنوان + قائمة الجودات مع الحجم
+  /dl?url=…&q=1080&key=…   → المقطع يتدفّق للجوال من أول ثانية (صوت+صورة مدموجين بدون تحويل)
+الجودة: 1080p وأقل = H.264 (يشتغل بكل آيفون). فوق 1080p = AV1 (آيفون 15 برو وأحدث) بدون تحويل.
+"""
+import os, re, subprocess, tempfile, threading
+from fastapi import FastAPI, Query, HTTPException
+from fastapi.responses import JSONResponse, StreamingResponse
+import yt_dlp
+
+app = FastAPI()
+KEY = os.environ.get("KEY", "")
+COOKIES = None
+if os.environ.get("YT_COOKIES"):
+    f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt")
+    f.write(os.environ["YT_COOKIES"].replace("\\n", "\n")); f.close()
+    COOKIES = f.name
+MAX_BYTES = 2 * 1024 ** 3  # فوق ٢ قيقا الاختصار ممكن ينهار
+
+
+def check(key):
+    if KEY and key != KEY:
+        raise HTTPException(403, "مفتاح غلط")
+
+
+def extract(url):
+    opts = {"quiet": True, "skip_download": True, "noplaylist": True}
+    if COOKIES:
+        opts["cookiefile"] = COOKIES
+    try:
+        with yt_dlp.YoutubeDL(opts) as y:
+            return y.extract_info(url, download=False)
+    except Exception as e:
+        msg = str(e)
+        if "Sign in to confirm" in msg or "bot" in msg:
+            raise HTTPException(503, "يوتيوب حاسب السيرفر بوت: لازم نحدّث الكوكيز")
+        raise HTTPException(400, "ما قدرت أفتح المقطع: " + msg[-200:])
+
+
+def size_of(f, dur):
+    s = f.get("filesize") or f.get("filesize_approx")
+    if not s and f.get("tbr") and dur:
+        s = f["tbr"] * 1000 / 8 * dur
+    return int(s or 0)
+
+
+def pick(info):
+    """يرجّع خيارات الجودة: لكل ارتفاع أفضل فيديو + أفضل صوت m4a"""
+    fmts = info.get("formats") or []
+    dur = info.get("duration") or 0
+    audio = [f for f in fmts if f.get("vcodec") == "none" and (f.get("acodec") or "").startswith("mp4a")]
+    audio.sort(key=lambda f: f.get("abr") or 0, reverse=True)
+    a = audio[0] if audio else None
+    opts = []
+    for h in (2160, 1440, 1080, 720, 480, 360):
+        want = "av01" if h > 1080 else "avc1"
+        vids = [f for f in fmts if f.get("height") == h and (f.get("vcodec") or "").startswith(want) and f.get("acodec") == "none"]
+        if not vids:
+            continue
+        vids.sort(key=lambda f: (f.get("fps") or 0, f.get("tbr") or 0), reverse=True)
+        v = vids[0]
+        total = size_of(v, dur) + (size_of(a, dur) if a else 0)
+        opts.append({"q": str(h), "v": v["format_id"], "a": a["format_id"] if a else None, "size": total, "codec": want})
+    if a:
+        opts.append({"q": "audio", "v": None, "a": a["format_id"], "size": size_of(a, dur), "codec": "aac"})
+    return opts
+
+
+def human(n):
+    if not n:
+        return "?"
+    if n >= 1024 ** 3:
+        return f"{n / 1024 ** 3:.1f}GB"
+    return f"{max(1, round(n / 1024 ** 2))}MB"
+
+
+def label(o):
+    name = {"2160": "4K", "1440": "2K", "audio": "صوت فقط"}.get(o["q"], o["q"] + "p")
+    warn = " ⚠️" if o["size"] > MAX_BYTES else ""
+    return f"{name} · {human(o['size'])}{warn}"
+
+
+def is_shorts(url, info):
+    if "/shorts/" in url:
+        return True
+    return (info.get("duration") or 999) <= 180 and (info.get("height") or 0) > (info.get("width") or 0)
+
+
+@app.get("/")
+def home():
+    return {"ok": True, "cookies": bool(COOKIES)}
+
+
+@app.get("/info")
+def info(url: str, key: str = ""):
+    check(key)
+    i = extract(url)
+    opts = pick(i)
+    if not opts:
+        raise HTTPException(400, "ما لقيت جودة مناسبة للمقطع")
+    vids = [o for o in opts if o["q"] != "audio"]
+    # أعلى جودة تحت ٢ قيقا = الافتراضي (والشورتس ينزل فيه على طول)
+    best = next((o for o in vids if o["size"] <= MAX_BYTES), vids[-1] if vids else opts[-1])
+    return JSONResponse({
+        "ok": True,
+        "title": i.get("title"), "channel": i.get("channel") or i.get("uploader"),
+        "account": (i.get("uploader_id") or i.get("channel") or "youtube").lstrip("@"),
+        "duration": i.get("duration"), "shorts": is_shorts(url, i), "best": best["q"],
+        "options": [{"q": o["q"], "label": label(o), "size": o["size"], "big": o["size"] > MAX_BYTES} for o in opts],
+        "labels": [label(o) for o in opts], "qs": [o["q"] for o in opts],
+    })
+
+
+@app.get("/dl")
+def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
+    check(key)
+    i = extract(url)
+    opts = pick(i)
+    if q == "best":
+        vids = [o for o in opts if o["q"] != "audio"]
+        o = next((x for x in vids if x["size"] <= MAX_BYTES), vids[-1] if vids else None)
+    else:
+        o = next((x for x in opts if x["q"] == q), None)
+    if not o:
+        raise HTTPException(400, "الجودة المطلوبة مو متوفرة")
+    fm = {f["format_id"]: f for f in i.get("formats") or []}
+    tag = "@" + (acc or (i.get("uploader_id") or i.get("channel") or "youtube")).lstrip("@")
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error"]
+    for fid in (o["v"], o["a"]):
+        if not fid:
+            continue
+        f = fm[fid]
+        hdr = "".join(f"{k}: {v}\r\n" for k, v in (f.get("http_headers") or {}).items())
+        cmd += ["-headers", hdr, "-reconnect", "1", "-reconnect_streamed", "1", "-i", f["url"]]
+    if o["v"] and o["a"]:
+        cmd += ["-map", "0:v:0", "-map", "1:a:0"]
+    cmd += ["-c", "copy",
+            "-metadata", f"com.apple.quicktime.make={tag}", "-metadata", f"com.apple.quicktime.model={tag}",
+            "-metadata", f"com.apple.quicktime.description={tag}", "-metadata", f"title={i.get('title') or ''}",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
+            "-f", "mp4", "pipe:1"]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def gen():
+        try:
+            while True:
+                b = p.stdout.read(256 * 1024)
+                if not b:
+                    break
+                yield b
+        finally:
+            p.kill()
+
+    ext = "m4a" if o["q"] == "audio" else "mp4"
+    safe = re.sub(r"[^\w\- ]+", "", i.get("title") or "youtube")[:60].strip() or "youtube"
+    return StreamingResponse(gen(), media_type="audio/mp4" if ext == "m4a" else "video/mp4",
+                             headers={"Content-Disposition": f'attachment; filename="{safe}.{ext}"'})
