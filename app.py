@@ -121,7 +121,9 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
         vids = [o for o in opts if o["q"] != "audio"]
         o = next((x for x in vids if x["size"] <= MAX_BYTES), vids[-1] if vids else None)
     else:
-        o = next((x for x in opts if x["q"] == q), None)
+        # q ممكن يكون رقم الجودة أو النص اللي اختاره من القائمة ("1080p · 122MB")
+        qq = q.split(" ·")[0].strip()
+        o = next((x for x in opts if x["q"] == q or label(x).split(" ·")[0].strip() == qq), None)
     if not o:
         raise HTTPException(400, "الجودة المطلوبة مو متوفرة")
     fm = {f["format_id"]: f for f in i.get("formats") or []}
