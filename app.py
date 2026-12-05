@@ -39,6 +39,18 @@ def extract(url):
         raise HTTPException(400, "ما قدرت أفتح المقطع: " + msg[-200:])
 
 
+def extract_opts(url):
+    """يوتيوب أحياناً يرجّع صوت بس في طلب واحد: نعيد المحاولة لين تطلع جودات فيديو"""
+    last = None
+    for _ in range(3):
+        i = extract(url)
+        o = pick(i)
+        last = (i, o)
+        if any(x["q"] != "audio" for x in o):
+            break
+    return last
+
+
 def size_of(f, dur):
     s = f.get("filesize") or f.get("filesize_approx")
     if not s and f.get("tbr") and dur:
@@ -114,8 +126,7 @@ def fmts(url: str, key: str = ""):
 @app.get("/info")
 def info(url: str, key: str = ""):
     check(key)
-    i = extract(url)
-    opts = pick(i)
+    i, opts = extract_opts(url)
     if not opts:
         raise HTTPException(400, "ما لقيت جودة مناسبة للمقطع")
     vids = [o for o in opts if o["q"] != "audio"]
@@ -134,8 +145,7 @@ def info(url: str, key: str = ""):
 @app.get("/dl")
 def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
     check(key)
-    i = extract(url)
-    opts = pick(i)
+    i, opts = extract_opts(url)
     if q == "best":
         vids = [o for o in opts if o["q"] != "audio"]
         o = next((x for x in vids if x["size"] <= MAX_BYTES), vids[-1] if vids else None)
