@@ -4,7 +4,7 @@
   /dl?url=…&q=1080&key=…   → المقطع يتدفّق للجوال من أول ثانية (صوت+صورة مدموجين بدون تحويل)
 الجودة: 1080p وأقل = H.264 (يشتغل بكل آيفون). فوق 1080p = AV1 (آيفون 15 برو وأحدث) بدون تحويل.
 """
-import os, re, time, subprocess, tempfile, threading, shutil, urllib.request, urllib.error, urllib.parse
+import os, re, gc, time, subprocess, tempfile, threading, shutil, urllib.request, urllib.error, urllib.parse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Query, HTTPException
@@ -58,12 +58,25 @@ def extract_opts(url):
     return r
 
 
+KEEP = ("format_id", "url", "http_headers", "filesize", "filesize_approx", "tbr", "abr", "vcodec", "acodec", "height", "width", "fps", "ext")
+
+
+def slim(i):
+    """معلومات يوتيوب كاملة تاكل ذاكرة كثير (ترجمات وصور…): نخلي بس اللي نحتاجه"""
+    if not i:
+        return {}
+    return {"title": i.get("title"), "uploader_id": i.get("uploader_id"), "channel": i.get("channel"),
+            "uploader": i.get("uploader"), "duration": i.get("duration"), "height": i.get("height"), "width": i.get("width"),
+            "formats": [{k: f.get(k) for k in KEEP} for f in (i.get("formats") or [])]}
+
+
 def _extract_opts(url):
     """يوتيوب أحياناً يرجّع صوت بس في طلب واحد: نعيد المحاولة لين تطلع جودات فيديو"""
     # لو الكوكيز انتهت نجرّب بدونها (أداة PO Token أحياناً تكفي لحالها)
     last = None
     for use_cookies in ((True, False, True) if COOKIES else (False, False, False)):
-        i = extract(url, use_cookies)
+        i = slim(extract(url, use_cookies))
+        gc.collect()
         o = pick(i)
         last = (i, o)
         if any(x["q"] != "audio" for x in o):
