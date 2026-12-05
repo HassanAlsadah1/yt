@@ -9,5 +9,5 @@ COPY --from=pot /app /pot
 WORKDIR /app
 COPY app.py .
 ENV PYTHONUNBUFFERED=1 MALLOC_ARENA_MAX=2
-# نشغّل خادم PO Token بالخلفية (لو فشل يكمل السيرفر عادي)
-CMD ["sh", "-c", "(cd /pot && node --max-old-space-size=150 build/main.js || echo 'pot server failed') & uvicorn app:app --host 0.0.0.0 --port ${PORT:-10000}"]
+# كل تشغيل: نحدّث yt-dlp (يوتيوب يغيّر أشياء كثير) ثم نشغّل خادم PO Token بالخلفية
+CMD ["sh", "-c", "pip install -q -U --no-cache-dir \"yt-dlp[default]\" bgutil-ytdlp-pot-provider || true; (cd /pot && node --max-old-space-size=150 build/main.js || echo 'pot server failed') & uvicorn app:app --host 0.0.0.0 --port ${PORT:-10000}"]
