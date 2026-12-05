@@ -16,6 +16,8 @@ if os.environ.get("YT_COOKIES"):
     f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".txt")
     f.write(os.environ["YT_COOKIES"].replace("\\n", "\n")); f.close()
     COOKIES = f.name
+# طلب يوتيوب واحد بكل مرة: الذاكرة المجانية ٥١٢ ميقا بس (deno + node ياكلون)
+LOCK = threading.Lock()
 MAX_BYTES = 2 * 1024 ** 3  # فوق ٢ قيقا الاختصار ممكن ينهار
 
 
@@ -30,7 +32,7 @@ def extract(url):
     if COOKIES:
         opts["cookiefile"] = COOKIES
     try:
-        with yt_dlp.YoutubeDL(opts) as y:
+        with LOCK, yt_dlp.YoutubeDL(opts) as y:
             return y.extract_info(url, download=False)
     except Exception as e:
         msg = str(e)
@@ -171,7 +173,9 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
             "-metadata", f"com.apple.quicktime.description={tag}", "-metadata", f"title={i.get('title') or ''}",
             "-movflags", "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
             "-f", "mp4", "pipe:1"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    title = i.get("title") or "youtube"
+    del i, fm
 
     def gen():
         try:
@@ -184,6 +188,6 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
             p.kill()
 
     ext = "m4a" if o["q"] == "audio" else "mp4"
-    safe = re.sub(r"[^\w\- ]+", "", i.get("title") or "youtube")[:60].strip() or "youtube"
+    safe = re.sub(r"[^\w\- ]+", "", title)[:60].strip() or "youtube"
     return StreamingResponse(gen(), media_type="audio/mp4" if ext == "m4a" else "video/mp4",
                              headers={"Content-Disposition": f'attachment; filename="{safe}.{ext}"'})
