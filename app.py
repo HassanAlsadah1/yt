@@ -56,7 +56,8 @@ def pick(info):
     opts = []
     for h in (2160, 1440, 1080, 720, 480, 360):
         want = "av01" if h > 1080 else "avc1"
-        vids = [f for f in fmts if f.get("height") == h and (f.get("vcodec") or "").startswith(want) and f.get("acodec") == "none"]
+        # المقاطع العمودية (الشورتس) طولها أكبر من عرضها، فالجودة = الضلع الأقصر
+        vids = [f for f in fmts if min(f.get("height") or 0, f.get("width") or 99999) == h and (f.get("vcodec") or "").startswith(want) and f.get("acodec") == "none"]
         if not vids:
             continue
         vids.sort(key=lambda f: (f.get("fps") or 0, f.get("tbr") or 0), reverse=True)
