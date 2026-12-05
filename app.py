@@ -4,7 +4,7 @@
   /dl?url=…&q=1080&key=…   → المقطع يتدفّق للجوال من أول ثانية (صوت+صورة مدموجين بدون تحويل)
 الجودة: 1080p وأقل = H.264 (يشتغل بكل آيفون). فوق 1080p = AV1 (آيفون 15 برو وأحدث) بدون تحويل.
 """
-import os, re, time, subprocess, tempfile, threading, shutil, urllib.request, urllib.error
+import os, re, time, subprocess, tempfile, threading, shutil, urllib.request, urllib.error, urllib.parse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from fastapi import FastAPI, Query, HTTPException
@@ -250,6 +250,11 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
             "-movflags", "frag_keyframe+empty_moov+default_base_moof+use_metadata_tags",
             "-f", "mp4", "pipe:1"]
     del i, fm
+    # اسم الملف: العناوين العربية لازم تنكتب بطريقة خاصة في الهيدر
+    ext = "m4a" if o["q"] == "audio" else "mp4"
+    safe = re.sub(r"[^\w\- ]+", "", title)[:60].strip() or "youtube"
+    plain = re.sub(r"[^A-Za-z0-9\- ]+", "", safe).strip() or "youtube"
+    hdrs = {"Content-Disposition": f"attachment; filename=\"{plain}.{ext}\"; filename*=UTF-8''{urllib.parse.quote(safe)}.{ext}"}
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     for u, h, sz, path in feeds:
         threading.Thread(target=feeder, args=(u, h, sz, path, stop), daemon=True).start()
@@ -272,7 +277,4 @@ def dl(url: str, q: str = "best", key: str = "", acc: str = ""):
                     pass
             shutil.rmtree(tmp, ignore_errors=True)
 
-    ext = "m4a" if o["q"] == "audio" else "mp4"
-    safe = re.sub(r"[^\w\- ]+", "", title)[:60].strip() or "youtube"
-    return StreamingResponse(gen(), media_type="audio/mp4" if ext == "m4a" else "video/mp4",
-                             headers={"Content-Disposition": f'attachment; filename="{safe}.{ext}"'})
+    return StreamingResponse(gen(), media_type="audio/mp4" if ext == "m4a" else "video/mp4", headers=hdrs)
