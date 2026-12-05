@@ -106,7 +106,7 @@ def info(url: str, key: str = ""):
         "ok": True,
         "title": i.get("title"), "channel": i.get("channel") or i.get("uploader"),
         "account": (i.get("uploader_id") or i.get("channel") or "youtube").lstrip("@"),
-        "duration": i.get("duration"), "shorts": is_shorts(url, i), "best": best["q"],
+        "duration": i.get("duration"), "shorts": is_shorts(url, i), "mode": "shorts" if is_shorts(url, i) else "menu", "best": best["q"],
         "options": [{"q": o["q"], "label": label(o), "size": o["size"], "big": o["size"] > MAX_BYTES} for o in opts],
         "labels": [label(o) for o in opts], "qs": [o["q"] for o in opts],
     })
