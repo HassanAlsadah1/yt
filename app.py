@@ -202,9 +202,8 @@ def home():
 
 
 @app.get("/igembed")
-def igembed(code: str, key: str = ""):
-    """يجيب صفحة عرض بوست إنستقرام لسيرفر Vercel (إنستقرام يرفض سيرفرات Vercel)"""
-    check(key)
+def igembed(code: str):
+    """يجيب صفحة عرض بوست إنستقرام لسيرفر Vercel (إنستقرام يرفض سيرفرات Vercel). صفحات عامة بس، فما تحتاج مفتاح"""
     if not re.fullmatch(r"[A-Za-z0-9_-]{5,40}", code):
         raise HTTPException(400, "كود غلط")
     req = urllib.request.Request(f"https://www.instagram.com/p/{code}/embed/captioned/", headers={
