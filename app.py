@@ -201,6 +201,24 @@ def home():
     return {"ok": True, "cookies": bool(COOKIES)}
 
 
+@app.get("/igembed")
+def igembed(code: str, key: str = ""):
+    """يجيب صفحة عرض بوست إنستقرام لسيرفر Vercel (إنستقرام يرفض سيرفرات Vercel)"""
+    check(key)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{5,40}", code):
+        raise HTTPException(400, "كود غلط")
+    req = urllib.request.Request(f"https://www.instagram.com/p/{code}/embed/captioned/", headers={
+        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+        "Accept": "text/html", "Accept-Language": "en-US,en;q=0.9"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            body = r.read().decode("utf-8", "replace")
+    except Exception as e:
+        raise HTTPException(502, "ما قدرت أجيب البوست: " + str(e)[:100])
+    from fastapi.responses import PlainTextResponse
+    return PlainTextResponse(body)
+
+
 @app.get("/fmts")
 def fmts(url: str, key: str = ""):
     check(key)
